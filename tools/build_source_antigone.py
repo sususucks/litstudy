@@ -1,0 +1,121 @@
+"""Convert the plain-text Jebb translation of Antigone into a structured source module.
+
+Usage:  python tools/build_source_antigone.py
+Input:  works/antigone/jebb-antigone.txt   (canonical public-domain text)
+Output: works/antigone/source-jebb.js     (paragraphs tagged with speaker, unit and lyric label)
+
+Each paragraph gets an approximate Greek line number, interpolated by character count
+inside its structural unit. The app always labels these numbers as estimates.
+"""
+import json, re, pathlib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SRC = ROOT / "works/antigone/jebb-antigone.txt"
+OUT = ROOT / "works/antigone/source-jebb.js"
+
+# Structural units: (id, anchor text that begins the unit, Greek line span)
+UNITS = [
+    ("prologue", "The same as in Oedipus the King", (1, 99)),
+    ("parodos", "Beam of the sun", (100, 161)),
+    ("ep1", "Enter CREON, from the central doors", (162, 331)),
+    ("st1", "Wonders are many", (332, 375)),
+    ("ep2", "Enter the GUARD on the spectators' left, leading in ANTIGONE", (376, 581)),
+    ("st2", "Blest are they whose days", (582, 625)),
+    ("ep3", "But lo, Haemon, the last of thy sons", (626, 780)),
+    ("st3", "Love, unconquered in the fight", (781, 800)),
+    ("ep4", "ANTIGONE is led out of the palace", (801, 943)),
+    ("st4", "Even thus endured Danae", (944, 987)),
+    ("ep5", "Enter TEIRESIAS", (988, 1114)),
+    ("st5", "O thou of many names", (1115, 1154)),
+    ("exodos", "Enter MESSENGER, on the spectators' left", (1155, 1353)),
+]
+
+SPEAKER = re.compile(
+    r"^(ANTIGONE|ISMENE|CREON|GUARD|HAEMON|TEIRESIAS|EURYDICE|MESSENGER|CHORUS|LEADER)"
+    r"( OF THE CHORUS)?:?( (singing|chanting|to GUARD))?$"
+)
+LYRIC = re.compile(r"^(strophe|antistrophe|systema|epode)\b.*$")
+STAGE = re.compile(
+    r"^(Enter |Exit |Exeunt |To ANTIGONE$|To the two attendants$|The following|The doors|The Boy|The GUARD goes|The MESSENGER goes|As CREON|A GUARD enters|"
+    r"(CREON|ANTIGONE|ISMENE|EURYDICE) (goes|enters|is led|retires|and his))"
+)
+SPEAKER_NAME = {
+    "ANTIGONE": "Antigone", "ISMENE": "Ismene", "CREON": "Creon", "GUARD": "Guard", "HAEMON": "Haemon",
+    "TEIRESIAS": "Teiresias", "EURYDICE": "Eurydice", "MESSENGER": "Messenger", "CHORUS": "Chorus",
+    "LEADER": "Leader of the Chorus",
+}
+
+text = SRC.read_text(encoding="utf-8")
+body = text[text.index("Dramatis Personae"):]
+# Repair one line break in the transcription ("For" / "CREON was blest once").
+body = body.replace("For\n\nCREON was blest once", "For Creon was blest once")
+lines = [l.strip() for l in body.split("\n")]
+
+paras, speaker, lyric = [], None, None
+started = False
+for line in lines:
+    if not line:
+        continue
+    if line.startswith("The same as in Oedipus the King"):
+        started = True
+    if not started or line == "THE END":
+        continue
+    m = SPEAKER.match(line)
+    if m:
+        speaker = SPEAKER_NAME[m.group(1)]
+        if m.group(2):
+            speaker = "Leader of the Chorus"
+        lyric = None
+        continue
+    if line.startswith("CREON Ah me, I have learned"):
+        speaker, lyric = "Creon", None
+        line = line[len("CREON "):]
+    if LYRIC.match(line) and len(line) < 20:
+        lyric = line
+        continue
+    kind = "stage" if (STAGE.match(line) or line.startswith("The same as in Oedipus")) else "speech"
+    paras.append({"speaker": None if kind == "stage" else speaker, "kind": kind, "lyric": lyric if kind == "speech" else None, "text": line})
+
+# Assign units by anchor
+ui = -1
+for p in paras:
+    for i, (uid, anchor, span) in enumerate(UNITS):
+        if i > ui and p["text"].startswith(anchor):
+            ui = i
+    p["unit"] = UNITS[max(ui, 0)][0]
+
+# Interpolate approximate Greek line numbers per unit by character count
+for uid, anchor, (a, b) in UNITS:
+    ps = [p for p in paras if p["unit"] == uid]
+    total = sum(len(p["text"]) for p in ps if p["kind"] == "speech") or 1
+    run = 0
+    for p in ps:
+        p["approxLine"] = round(a + (b - a) * run / total)
+        if p["kind"] == "speech":
+            run += len(p["text"])
+
+for i, p in enumerate(paras, 1):
+    p["id"] = f"p{i}"
+
+out = {
+    "id": "jebb",
+    "workId": "antigone",
+    "title": "Antigone, translated by R. C. Jebb (1891)",
+    "translator": "Sir Richard Claverhouse Jebb",
+    "year": 1891,
+    "license": "Public domain",
+    "transcription": "The Internet Classics Archive (MIT), https://classics.mit.edu/Sophocles/antigone.html",
+    "notes": [
+        "Stage directions are Jebb's editorial additions. Greek manuscripts carry no stage directions.",
+        "Approximate line numbers are interpolated by character count within each unit's standard Greek line span. Treat them as a finding aid, not a citation.",
+        "Spelling and minor typographical slips of the transcription are kept unchanged.",
+    ],
+    "paragraphs": [{k: p[k] for k in ("id", "unit", "speaker", "kind", "lyric", "approxLine", "text")} for p in paras],
+}
+js = "/* Generated by tools/build_source_antigone.py from works/antigone/jebb-antigone.txt. Do not edit by hand. */\n"
+js += "LitScope.registerSource(" + json.dumps(out, ensure_ascii=False, indent=0).replace("</", "<\\/") + ");\n"
+OUT.write_text(js, encoding="utf-8")
+from collections import Counter
+print(len(paras), "paragraphs")
+print(Counter(p["unit"] for p in paras))
+print(Counter(p["speaker"] for p in paras))

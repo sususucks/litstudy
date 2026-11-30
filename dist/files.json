@@ -1,0 +1,20 @@
+[
+  "css/litscope.css",
+  "js/core.js",
+  "js/text.js",
+  "js/graph.js",
+  "works/antigone/source-jebb.js",
+  "works/antigone/work.js",
+  "js/views/overview.js",
+  "js/views/storymap.js",
+  "js/views/characters.js",
+  "js/views/themes.js",
+  "js/views/scenes.js",
+  "js/views/analysis.js",
+  "js/views/quotes.js",
+  "js/views/source.js",
+  "js/views/exam.js",
+  "js/views/tutor.js",
+  "js/views/library.js",
+  "js/app.js"
+]
